@@ -300,3 +300,25 @@ test('every local manifest file reference exists and is included in the release 
     'Password + KV Sync - Activate Later/pwa-icon.png'
   ]);
 });
+
+test('a fresh device restores KV threads before creating a blank local thread', async () => {
+  const html = await readFile(
+    new URL('./Password + KV Sync - Activate Later/index.html', import.meta.url),
+    'utf8'
+  );
+  const start = html.indexOf('async function loadThreads()');
+  const end = html.indexOf('\nfunction saveThreads()', start);
+  assert.notEqual(start, -1);
+  assert.notEqual(end, -1);
+
+  const body = html.slice(start, end);
+  const restore = body.indexOf('await restoreThreadsFromKV(false)');
+  const blank = body.indexOf('const firstThread = makeThread();');
+  assert.notEqual(restore, -1);
+  assert.notEqual(blank, -1);
+  assert.ok(restore < blank, 'KV restore must happen before blank-thread creation');
+
+  const blankBranchStart = body.indexOf('if (Object.keys(threads).length === 0)', restore);
+  const currentThreadRepair = body.indexOf('if (!currentThreadId || !threads[currentThreadId])');
+  assert.doesNotMatch(body.slice(blankBranchStart, currentThreadRepair), /\breturn\s*;/u);
+});
