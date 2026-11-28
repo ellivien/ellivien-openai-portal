@@ -1916,23 +1916,6 @@ async function loadThreads() {
     currentThreadId = migrated.id;
     saveThreads();
     saveCurrentThreadId();
-    return;
-  }
-
-  if (!hasThreads) {
-    const firstThread = makeThread();
-    threads[firstThread.id] = firstThread;
-    currentThreadId = firstThread.id;
-    saveThreads();
-    saveCurrentThreadId();
-    return;
-  }
-
-  if (!currentThreadId || !threads[currentThreadId]) {
-    currentThreadId = Object.keys(threads).sort((a, b) => {
-      return threads[b].updated - threads[a].updated;
-    })[0];
-    saveCurrentThreadId();
   }
 
   await loadKvSyncState();
@@ -1940,6 +1923,23 @@ async function loadThreads() {
     await restoreThreadsFromKV(false).catch(error => console.warn('Could not restore threads from cloud:', error));
   } else {
     restoreThreadsFromKV(false).catch(error => console.warn('Background cloud restore skipped:', error));
+  }
+
+  // A fresh device must try the cloud before creating its first local thread.
+  // Otherwise the early blank thread makes the cloud restore path unreachable.
+  if (Object.keys(threads).length === 0) {
+    const firstThread = makeThread();
+    threads[firstThread.id] = firstThread;
+    currentThreadId = firstThread.id;
+    saveThreads();
+    saveCurrentThreadId();
+  }
+
+  if (!currentThreadId || !threads[currentThreadId]) {
+    currentThreadId = Object.keys(threads).sort((a, b) => {
+      return threads[b].updated - threads[a].updated;
+    })[0];
+    saveCurrentThreadId();
   }
 }
 
