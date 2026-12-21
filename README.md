@@ -166,3 +166,5 @@ License 2.0. Redistributions and derivative works must preserve the applicable
 copyright, licence and attribution notices. The licence does not grant
 permission to use the Ellivien name or branding except to describe the origin
 of the software.
+
+☕ [Buy me a coffee](https://buymeacoffee.com/ellivien)
