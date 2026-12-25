@@ -10,6 +10,9 @@ Before publishing a version tag:
 - [ ] Both `[YOUR COMPANION NAME]` placeholders remain in each portal interface.
 - [ ] A fresh basic deployment works with only `OPENAI_API_KEY` configured.
 - [ ] GPT-5.6 Sol, GPT-5.5, GPT-5.1, GPT-4.1 and GPT-4o request shapes have been checked by tests.
+- [ ] Flex is opt-in, defaults to Standard and is offered only for exact `gpt-5.6-sol` configuration.
+- [ ] Only a confirmed `429 flex_unavailable` response offers manual Flex retries or a one-message Standard override.
+- [ ] Capability checks remain behind authentication in the Password + KV variant.
 - [ ] The Password + KV route rejects an unauthenticated OpenAI request.
 - [ ] The release notes call out any model retirement or migration requirement.
 

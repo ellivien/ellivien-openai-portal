@@ -2,7 +2,17 @@
 // Server-side OpenAI Responses API proxy.
 // Configure the model with OPENAI_MODEL; never place API keys in browser files.
 
-const { buildResponseRequest } = require('./openai-model-config.js');
+const { buildResponseRequest, getModelConfig } = require('./openai-model-config.js');
+
+function retryDelay(headers) {
+  const ms = headers?.get('retry-after-ms')?.trim();
+  if (ms && /^\d+$/.test(ms) && Number.isSafeInteger(Number(ms))) return Number(ms);
+  const value = headers?.get('retry-after')?.trim();
+  if (!value) return null;
+  if (/^\d+$/.test(value)) return Number(value) * 1000;
+  const date = Date.parse(value);
+  return Number.isFinite(date) ? Math.max(0, date - Date.now()) : null;
+}
 
 exports.handler = async (event, context) => {
   // Only allow POST requests
@@ -14,7 +24,15 @@ exports.handler = async (event, context) => {
   }
 
   try {
-    const { messages, reasoningEffort, verbosity } = JSON.parse(event.body || '{}');
+    const { messages, reasoningEffort, verbosity, useFlex = false, capabilitiesOnly } = JSON.parse(event.body || '{}');
+    const { supportsFlex } = getModelConfig();
+    if (capabilitiesOnly === true) {
+      return { statusCode: 200, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
+        body: JSON.stringify({ supportsFlex }) };
+    }
+    if (typeof useFlex !== 'boolean' || (useFlex && !supportsFlex)) {
+      return { statusCode: 400, body: JSON.stringify({ error: 'Invalid Flex selection' }) };
+    }
 
     if (!Array.isArray(messages)) {
       return {
@@ -38,13 +56,17 @@ exports.handler = async (event, context) => {
         'Content-Type': 'application/json',
         'Authorization': `Bearer ${process.env.OPENAI_API_KEY}`
       },
-      body: JSON.stringify(buildResponseRequest({ messages, reasoningEffort, verbosity }))
+      body: JSON.stringify(buildResponseRequest({ messages, reasoningEffort, verbosity, useFlex }))
     });
 
     const data = await response.json();
 
     if (!response.ok) {
-      console.error('OpenAI API error:', data);
+      if (useFlex && response.status === 429 && data?.error?.code === 'flex_unavailable') {
+        return { statusCode: 429, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
+          body: JSON.stringify({ flexCapacity: true, retryMs: retryDelay(response.headers) }) };
+      }
+      console.error('OpenAI API error:', response.status);
       return {
         statusCode: response.status,
         headers: { 'Content-Type': 'application/json' },
