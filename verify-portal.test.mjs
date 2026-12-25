@@ -2,6 +2,77 @@ import assert from 'node:assert/strict';
 import { readFile, readdir } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import test from 'node:test';
+import { Script, runInNewContext } from 'node:vm';
+
+test('Flex is opt-in and gated by the exact configured model', () => {
+  const make = (model, props) => modelConfig.buildResponseRequest({ messages: [], ...props }, { OPENAI_MODEL: model });
+  assert.equal(make('', { service_tier: 'flex' }).service_tier, 'default');
+  assert.equal(make('', { useFlex: true }).service_tier, 'flex');
+  assert.throws(() => make('', { useFlex: 'false' }));
+  for (const model of [...Object.keys(modelConfig.MODEL_PRESETS), 'other']) {
+    if (model === 'gpt-5.6-sol') continue;
+    assert.equal(make(model, {}).service_tier, undefined);
+    assert.throws(() => make(model, { useFlex: true }));
+  }
+});
+
+test('both proxies protect capability checks and classify capacity failures', async () => {
+  const saved = { ...process.env };
+  const original = globalThis.fetch;
+  try {
+    process.env.AUTH_SESSION_SECRET = 'test';
+    delete process.env.OPENAI_MODEL;
+    let calls = 0;
+    globalThis.fetch = async (_, options) => {
+      calls++;
+      assert.equal(JSON.parse(options.body).service_tier, 'flex');
+      return { ok: false, status: 429, headers: new Headers({ 'retry-after-ms': '1200', 'retry-after': '3' }),
+        json: async () => ({ error: { code: 'flex_unavailable' } }) };
+    };
+    const probe = { capabilitiesOnly: true };
+    assert.equal((await kvProxy.handler(makeEvent(probe))).statusCode, 401);
+    for (const proxy of [ordinaryProxy, kvProxy]) {
+      const send = body => proxy.handler(makeEvent(body, { authenticated: true }));
+      assert.deepEqual(JSON.parse((await send(probe)).body), { supportsFlex: true });
+      const result = await send({ messages: [], useFlex: true });
+      assert.equal(result.statusCode, 429);
+      assert.deepEqual(JSON.parse(result.body), { flexCapacity: true, retryMs: 1200 });
+      process.env.OPENAI_MODEL = 'gpt-4.1';
+      assert.equal((await send({ messages: [], useFlex: true })).statusCode, 400);
+      delete process.env.OPENAI_MODEL;
+    }
+    assert.equal(calls, 2);
+  } finally {
+    globalThis.fetch = original;
+    delete process.env.AUTH_SESSION_SECRET;
+    delete process.env.OPENAI_MODEL;
+    Object.assign(process.env, saved);
+  }
+});
+
+test('both pages retry only on confirmed capacity and only by explicit choice', async () => {
+  for (const dir of ['', 'Password + KV Sync - Activate Later/']) {
+    const html = await readFile(new URL(dir + 'index.html', import.meta.url), 'utf8');
+    for (const script of html.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/gi)) new Script(script[1]);
+    const code = html.slice(html.indexOf('async function requestReply'), html.indexOf('async function sendMessage'));
+    const calls = [];
+    const choices = ['retry', 'standard'];
+    const busy = { status: 429, json: async () => ({ flexCapacity: true, retryMs: 900 }) };
+    const ok = { ok: true, json: async () => ({ message: 'ok' }) };
+    const responses = [busy, busy, ok, ok, { status: 504 }, { status: 429, json: async () => ({}) }, busy];
+    const send = runInNewContext(code + ' requestReply', {
+      portalPost: body => { calls.push(body.useFlex); return responses.shift(); },
+      chooseFlexRetry: delay => { assert.equal(delay, 900); return choices.shift(); }
+    });
+    await send({}, true);
+    await send({}, true);
+    assert.deepEqual(calls, [true, true, false, true]);
+    await assert.rejects(send({}, true), /504/);
+    await assert.rejects(send({}, true), /429/);
+    await assert.rejects(send({}, true), /Cancelled/);
+    assert.equal(calls.length, 7);
+  }
+});
 
 const require = createRequire(import.meta.url);
 const ordinaryProxy = require('./netlify/functions/openai-proxy.js');

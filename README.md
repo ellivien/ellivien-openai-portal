@@ -26,6 +26,34 @@ The default model is `gpt-5.6-sol`.
 Never paste an API key into `index.html`, a prompt, a public issue or any other
 browser-visible file.
 
+## Optional Flex processing
+
+With the default `gpt-5.6-sol`, open Display & context to enable Flex on this device.
+Standard is the default. Flex currently halves token prices for normal contexts
+(up to 272,000 input tokens). It can be slower or unavailable. Other model IDs
+do not enable this option. OpenAI is winding Flex down, so check availability
+and [pricing](https://developers.openai.com/api/docs/pricing/) before relying on it.
+
+Only a confirmed HTTP 429 with `flex_unavailable` offers retries.
+Cancel, retry Flex after the suggested wait, or choose full-price Standard
+for this message only. Up to three manual retries are offered. A timeout
+can leave billing uncertain. Check usage before resending. The synchronous
+Netlify function can time out before OpenAI finishes.
+
+[Flex guide](https://developers.openai.com/api/docs/guides/flex-processing/) ·
+[Netlify limits](https://docs.netlify.com/build/functions/configuration/)
+
+### Updating a matching starter
+
+Back up the project and export conversations first. In a separate copy, merge
+index.html (keep both companion name replacements), netlify/functions/openai-proxy.js
+and netlify/functions/openai-model-config.js together from the matching variant.
+For password-protected deployments use only the Password + KV versions.
+Keep the same site origin, environment, storage keys and authentication.
+Test on a private preview with synthetic data before switching. Never deploy
+a new page against an older proxy that could ignore the Flex choice.
+For customised portals, review the changes individually with a coding agent.
+
 ## Model configuration
 
 | Companion route | `OPENAI_MODEL` | Notes |
@@ -166,5 +194,3 @@ License 2.0. Redistributions and derivative works must preserve the applicable
 copyright, licence and attribution notices. The licence does not grant
 permission to use the Ellivien name or branding except to describe the origin
 of the software.
-
-☕ [Buy me a coffee](https://buymeacoffee.com/ellivien)

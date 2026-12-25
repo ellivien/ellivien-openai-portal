@@ -1063,6 +1063,15 @@ html[data-reading-font="opendyslexic"] select {
       </p>
     </div>
 
+    <div class="prompt-cache-setting" id="flex-setting" hidden>
+      <label class="accessibility-toggle-row">
+        <span>Use Flex processing — 50% cheaper</span>
+        <input type="checkbox" id="use-flex" aria-describedby="flex-help" autocomplete="off">
+      </label>
+      <p id="flex-help" style="font-size:13px;line-height:1.5;color:var(--text-dim)">
+        GPT-5.6 Sol · Slower replies may time out or be unavailable. Leave off for Standard.
+      </p>
+    </div>
     <div class="prompt-cache-setting">
       <p style="font-size:13px;color:var(--text-main);font-weight:600;margin-bottom:8px;line-height:1.5;">
         Prompt caching check
@@ -2586,9 +2595,105 @@ function showTyping() {
   return typing;
 }
 
+const flexToggle = document.getElementById('use-flex');
+const flexKey = 'ellivien-sol-flex-v1';
+flexToggle.checked = localStorage.getItem(flexKey) === 'true';
+flexToggle.addEventListener('change', () => localStorage.setItem(flexKey, String(flexToggle.checked)));
+
+function portalPost(body) {
+  return fetch('/.netlify/functions/openai-proxy', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body)
+  });
+}
+
+let flexVerified = false;
+async function loadFlexSetting() {
+  flexVerified = false;
+  try {
+    const response = await portalPost({ capabilitiesOnly: true });
+    if (response.ok && (await response.json()).supportsFlex === true) {
+      flexVerified = true;
+      document.getElementById('flex-setting').hidden = false;
+      return;
+    }
+  } catch {
+    // A failed capability check must never turn a saved Flex choice into Standard.
+  }
+  if (flexToggle.checked) {
+    document.getElementById('flex-setting').hidden = false;
+    document.getElementById('flex-help').textContent =
+      'Flex unavailable or unverified. Reload to check again or untick to allow full-price requests.';
+    flexToggle.addEventListener('change', () => {
+      document.getElementById('flex-setting').hidden = true;
+    }, { once: true });
+  }
+}
+
+function chooseFlexRetry(delay) {
+  const dialog = document.createElement('dialog');
+  dialog.style.cssText = 'max-width:min(90vw,26rem);background:var(--bg-main,white);color:var(--text-main);border:2px solid var(--primary);border-radius:14px;padding:1.2rem';
+  dialog.innerHTML = `<form method="dialog">
+    <h3 id="flex-title">Flex is busy</h3>
+    <p style="margin:1em 0">This attempt was free. Standard costs twice as much and applies to this message only.</p>
+    <button value="cancel" autofocus>Cancel</button>
+    <button value="retry" disabled>Retry Flex</button>
+    <button value="standard">Use Standard once at full price</button>
+  </form>`;
+  dialog.setAttribute('aria-labelledby', 'flex-title');
+  document.body.append(dialog);
+  for (const button of dialog.querySelectorAll('button')) button.style.cssText = 'padding:10px;margin:4px';
+  const retry = dialog.querySelector('[value="retry"]');
+  const until = Date.now() + delay;
+  function tick() {
+    const seconds = Math.ceil((until - Date.now()) / 1000);
+    retry.disabled = seconds > 0;
+    retry.textContent = seconds > 0 ? 'Retry Flex in ' + seconds + 's' : 'Retry Flex';
+  }
+  tick();
+  const timer = setInterval(tick, 500);
+  return new Promise(resolve => {
+    dialog.onclose = () => {
+      clearInterval(timer);
+      const choice = dialog.returnValue;
+      dialog.remove();
+      resolve(choice);
+    };
+    dialog.showModal();
+  });
+}
+
+async function requestReply(payload, useFlex) {
+  for (let attempt = 0; ; attempt++) {
+    const response = await portalPost({ ...payload, useFlex });
+    if (response.ok) return response.json();
+    if (useFlex && response.status === 429) {
+      const data = await response.json();
+      if (data.flexCapacity === true) {
+        if (attempt >= 3) throw new Error('Flex is still busy. No charge for these attempts. Try later.');
+        const delay = data.retryMs ?? (1000 * 2 ** attempt + Math.random() * 500);
+        const choice = await chooseFlexRetry(delay);
+        if (choice === 'retry') continue;
+        if (choice === 'standard') {
+          useFlex = false;
+          continue;
+        }
+        throw new Error('Cancelled. This Flex attempt was free.');
+      }
+    }
+    throw new Error('API error: ' + response.status + '. No automatic retry. Check usage before resending.');
+  }
+}
+
 async function sendMessage() {
   const text = input.value.trim();
-  if (!text) return;
+  if (!text || sendBtn.disabled) return;
+  if (flexToggle.checked && !flexVerified) {
+    alert('Flex is not verified. No message sent. Reload or turn off Flex in Display & context to use Standard.');
+    return;
+  }
+  const useFlexForMessage = flexToggle.checked;
   const systemPrompt = getCompanionSystemPrompt();
   if (!systemPrompt) {
     showCompanionPromptEditor();
@@ -2619,27 +2724,17 @@ async function sendMessage() {
     ...liveMessages
   ];
 
-    const response = await fetch('/.netlify/functions/openai-proxy', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        messages: apiMessages,
-        reasoningEffort: getReasoningEffort(),
-        verbosity: getTextVerbosity()
-      })
-    });
-
-    if (!response.ok) {
-      throw new Error(`API error: ${response.status}`);
-    }
-
-    const data = await response.json();
+    const data = await requestReply({
+      messages: apiMessages,
+      reasoningEffort: getReasoningEffort(),
+      verbosity: getTextVerbosity()
+    }, useFlexForMessage);
     const assistantMessage = data.message || data.choices?.[0]?.message?.content;
     if (!assistantMessage) throw new Error('API returned no assistant message');
 
     typing.remove();
 
-    displayMessage('assistant', assistantMessage);
+    if (currentThreadId === thread.id) displayMessage('assistant', assistantMessage);
     thread.messages.push({ role: 'assistant', content: assistantMessage });
     thread.updated = Date.now();
 
@@ -2649,7 +2744,9 @@ async function sendMessage() {
   } catch (error) {
     typing.remove();
     console.error('Error:', error);
-    displayMessage('assistant', 'Sorry, something went wrong. Check the console for details.');
+    const notice = /^(Cancelled\.|Flex is still busy|API error: )/.test(error.message)
+      ? error.message : 'Reply unconfirmed. You may still be charged. Check usage before resending.';
+    displayMessage('assistant', notice);
   } finally {
     input.disabled = false;
     sendBtn.disabled = false;
@@ -2658,6 +2755,7 @@ async function sendMessage() {
 }
 
 async function bootPortal() {
+  void loadFlexSetting();
   const securityChecklist = JSON.parse(localStorage.getItem('ellivien-security-sync-checklist-v1') || '{}');
   if (['password-gate', 'wrong-password', 'cloud-sync', 'restore-test', 'backup'].every(key => securityChecklist[key])) {
     document.querySelector('[onclick="showStorageSecurityInfo()"]')?.remove();
