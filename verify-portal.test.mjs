@@ -16,6 +16,22 @@ test('Flex is opt-in and gated by the exact configured model', () => {
   }
 });
 
+test('stored message metadata is not forwarded to the Responses API', () => {
+  const messages = [
+    { role: 'user', content: 'Hello', timestamp: '2026-12-28T18:34:00.000Z' },
+    { role: 'assistant', content: 'Hi', timestamp: '2026-12-28T18:34:01.000Z', localOnly: true }
+  ];
+
+  const request = modelConfig.buildResponseRequest({ messages });
+
+  assert.deepEqual(request.input, [
+    { role: 'user', content: 'Hello' },
+    { role: 'assistant', content: 'Hi' }
+  ]);
+  assert.equal(messages[0].timestamp, '2026-12-28T18:34:00.000Z');
+  assert.equal(messages[1].localOnly, true);
+});
+
 test('both proxies protect capability checks and classify capacity failures', async () => {
   const saved = { ...process.env };
   const original = globalThis.fetch;
