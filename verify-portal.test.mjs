@@ -49,7 +49,10 @@ test('both proxies protect capability checks and classify capacity failures', as
     assert.equal((await kvProxy.handler(makeEvent(probe))).statusCode, 401);
     for (const proxy of [ordinaryProxy, kvProxy]) {
       const send = body => proxy.handler(makeEvent(body, { authenticated: true }));
-      assert.deepEqual(JSON.parse((await send(probe)).body), { supportsFlex: true });
+      assert.deepEqual(JSON.parse((await send(probe)).body), {
+        supportsFlex: true,
+        supportsPromptCacheControl: true
+      });
       const result = await send({ messages: [], useFlex: true });
       assert.equal(result.statusCode, 429);
       assert.deepEqual(JSON.parse(result.body), { flexCapacity: true, retryMs: 1200 });
@@ -93,6 +96,44 @@ test('both pages retry only on confirmed capacity and only by explicit choice', 
 const require = createRequire(import.meta.url);
 const ordinaryProxy = require('./netlify/functions/openai-proxy.js');
 const kvProxy = require('./Password + KV Sync - Activate Later/netlify/functions/openai-proxy.js');
+const { buildPromptCacheRequest } = require('./netlify/functions/prompt-cache.js');
+
+test('prompt cache modes build the intended GPT-5.6 breakpoints', () => {
+  const messages = [
+    { role: 'system', content: 'Stable companion identity' },
+    { role: 'user', content: 'Earlier question' },
+    { role: 'assistant', content: 'Earlier answer' },
+    { role: 'user', content: 'Current question' }
+  ];
+  const automatic = buildPromptCacheRequest(messages, 'automatic', 'Current local time');
+  assert.equal(automatic.prompt_cache_options, undefined);
+  assert.equal(automatic.input.at(-2).role, 'developer');
+
+  assert.deepEqual(buildPromptCacheRequest(messages, '30m').prompt_cache_options, {
+    mode: 'implicit', ttl: '30m'
+  });
+  assert.deepEqual(buildPromptCacheRequest(messages, '12h').prompt_cache_options, {
+    mode: 'implicit', ttl: '12h'
+  });
+
+  const split = buildPromptCacheRequest(messages, 'split', 'Current local time');
+  assert.deepEqual(split.prompt_cache_options, { mode: 'explicit', ttl: '30m' });
+  assert.deepEqual(split.input[0].content[0].prompt_cache_breakpoint, {
+    mode: 'explicit', ttl: '12h'
+  });
+  assert.deepEqual(split.input[2].content[0].prompt_cache_breakpoint, { mode: 'explicit' });
+  assert.equal(split.input[2].content[0].type, 'output_text');
+  assert.equal(split.input.at(-2).content, 'Current local time');
+  const extended = buildPromptCacheRequest(messages, 'split', 'Current local time', [
+    { role: 'developer', content: 'Triggered memory' }
+  ]);
+  assert.deepEqual(extended.input.slice(0, 3), split.input.slice(0, 3));
+  assert.equal(extended.input.at(-3).content, 'Triggered memory');
+  assert.equal(extended.input.at(-2).content, 'Current local time');
+  assert.equal(extended.input.at(-1).content, 'Current question');
+  assert.throws(() => buildPromptCacheRequest(messages, 'forever'), /Invalid prompt cache mode/);
+  assert.deepEqual(buildPromptCacheRequest(messages).prompt_cache_options, { mode: 'implicit', ttl: '12h' });
+});
 const modelConfig = require('./netlify/functions/openai-model-config.js');
 const releaseFiles = require('./scripts/release-files.cjs');
 
@@ -144,7 +185,8 @@ test('ordinary proxy uses Responses with explicit voice settings', async () => {
     const result = await ordinaryProxy.handler(makeEvent({
       messages: [{ role: 'user', content: 'Hello' }],
       reasoningEffort: 'high',
-      verbosity: 'medium'
+      verbosity: 'medium',
+      promptCacheMode: '12h'
     }));
 
     assert.equal(result.statusCode, 200);
@@ -154,6 +196,7 @@ test('ordinary proxy uses Responses with explicit voice settings', async () => {
     const providerBody = JSON.parse(calls[0].options.body);
     assert.equal(providerBody.model, 'gpt-5.6-sol');
     assert.deepEqual(providerBody.reasoning, { effort: 'high' });
+    assert.deepEqual(providerBody.prompt_cache_options, { mode: 'implicit', ttl: '12h' });
     assert.deepEqual(providerBody.text, { verbosity: 'medium' });
     assert.equal(providerBody.store, false);
     assert.equal(providerBody.max_output_tokens, 4000);
@@ -323,7 +366,7 @@ test('Password + KV proxy preserves authentication and sends the same voice cont
   }
 });
 
-test('both interfaces expose and send the two independent controls', async () => {
+test('both interfaces expose and send voice and cache controls', async () => {
   const paths = [
     './index.html',
     './Password + KV Sync - Activate Later/index.html'
@@ -336,6 +379,11 @@ test('both interfaces expose and send the two independent controls', async () =>
     assert.match(html, /id="verbosity-select"/);
     assert.match(html, /const DEFAULT_VERBOSITY = 'high';/);
     assert.match(html, /verbosity: getTextVerbosity\(\)/);
+    assert.match(html, /id="prompt-cache-select"/);
+    assert.match(html, /const DEFAULT_PROMPT_CACHE_MODE = '12h';/);
+    assert.match(html, /value="12h" selected>12 hours — best for regular companion use/);
+    assert.match(html, /promptCacheMode: getPromptCacheMode\(\)/);
+    assert.match(html, /localTimeContext: getLocalTimeContext\(\)/);
     assert.match(html, /data\.message \|\| data\.choices\?\.\[0\]\?\.message\?\.content/);
   }
 });
