@@ -26,6 +26,22 @@ The default model is `gpt-5.6-sol`.
 Never paste an API key into `index.html`, a prompt, a public issue or any other
 browser-visible file.
 
+## Prompt caching
+
+For GPT-5.6, Settings offers four plain-language choices:
+
+- **Automatic** — OpenAI decides.
+- **30 minutes** — for short sessions.
+- **12 hours** — the default, best for regular companion use.
+- **Split** — caches the stable companion identity for 12 hours and recent chat
+  for 30 minutes, while leaving the changing local time and newest question
+  outside the cache write.
+
+The companion prompt should contain at least 1,024 stable tokens to be eligible.
+Caching can reduce repeated input work; it does not store companion memories,
+change replies or replace exported conversation backups. Twelve-hour writes cost
+more than 30-minute writes, so use them only for stable content reused across gaps.
+
 ## Optional Flex processing
 
 With the default `gpt-5.6-sol`, open Display & context to enable Flex on this device.
@@ -46,8 +62,9 @@ Netlify function can time out before OpenAI finishes.
 ### Updating a matching starter
 
 Back up the project and export conversations first. In a separate copy, merge
-index.html (keep both companion name replacements), netlify/functions/openai-proxy.js
-and netlify/functions/openai-model-config.js together from the matching variant.
+index.html (keep both companion name replacements), netlify/functions/openai-proxy.js,
+netlify/functions/openai-model-config.js and netlify/functions/prompt-cache.js
+together from the matching variant.
 For password-protected deployments use only the Password + KV versions.
 Keep the same site origin, environment, storage keys and authentication.
 Test on a private preview with synthetic data before switching. Never deploy
@@ -162,6 +179,15 @@ coding AI, then use this prompt:
 
 Add one feature at a time. Keep the working deployment intact until the changed
 copy has been tested.
+
+## Cache-safe optional context
+
+The model function accepts an optional `dynamicContext` array for integrations
+such as Live Context, MemFrags, retrieval and rolling summaries. It places
+those changing blocks after reusable conversation history and immediately
+before the clock and newest user request. Keep the stable companion identity in
+the ordinary `messages` array; putting changing context before history can
+prevent a prompt-cache hit.
 
 ## Development
 
