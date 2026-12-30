@@ -83,11 +83,11 @@ exports.handler = async (event) => {
   }
 
   try {
-    const { messages, reasoningEffort, verbosity, useFlex = false, capabilitiesOnly } = JSON.parse(event.body || '{}');
-    const { supportsFlex } = getModelConfig();
+    const { messages, reasoningEffort, verbosity, useFlex = false, capabilitiesOnly, promptCacheMode, localTimeContext, dynamicContext } = JSON.parse(event.body || '{}');
+    const { supportsFlex, supportsPromptCacheControl } = getModelConfig();
     if (capabilitiesOnly === true) {
       return { statusCode: 200, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
-        body: JSON.stringify({ supportsFlex }) };
+        body: JSON.stringify({ supportsFlex, supportsPromptCacheControl }) };
     }
     if (typeof useFlex !== 'boolean' || (useFlex && !supportsFlex)) {
       return { statusCode: 400, body: JSON.stringify({ error: 'Invalid Flex selection' }) };
@@ -116,7 +116,7 @@ exports.handler = async (event) => {
         'Content-Type': 'application/json',
         'Authorization': `Bearer ${process.env.OPENAI_API_KEY}`
       },
-      body: JSON.stringify(buildResponseRequest({ messages, reasoningEffort, verbosity, useFlex }))
+      body: JSON.stringify(buildResponseRequest({ messages, reasoningEffort, verbosity, useFlex, promptCacheMode, localTimeContext, dynamicContext }))
     });
 
     const data = await response.json();
@@ -170,7 +170,7 @@ exports.handler = async (event) => {
   } catch (error) {
     console.error('Error:', error);
     return {
-      statusCode: 500,
+      statusCode: error instanceof RangeError ? 400 : 500,
       body: JSON.stringify({ error: 'Internal server error', details: error.message })
     };
   }
