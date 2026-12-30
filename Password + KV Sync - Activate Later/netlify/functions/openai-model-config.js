@@ -1,6 +1,7 @@
 const DEFAULT_MODEL = 'gpt-5.6-sol';
 const ALLOWED_REASONING_EFFORTS = ['none', 'low', 'medium', 'high', 'xhigh', 'max'];
 const ALLOWED_VERBOSITY_LEVELS = ['low', 'medium', 'high'];
+const { buildPromptCacheRequest } = require('./prompt-cache.js');
 
 const MODEL_PRESETS = {
   'gpt-5.6': {
@@ -95,19 +96,17 @@ function getModelConfig(env = process.env) {
     reasoningEfforts,
     supportsVerbosity,
     supportsFlex: model === 'gpt-5.6-sol',
+    supportsPromptCacheControl: model === 'gpt-5.6' || model === 'gpt-5.6-sol',
     maxOutputTokens: maxOutputTokens(env.OPENAI_MAX_OUTPUT_TOKENS),
     promptCacheKey,
   };
 }
 
-function buildResponseRequest({ messages, reasoningEffort, verbosity, useFlex = false }, env = process.env) {
+function buildResponseRequest({ messages, reasoningEffort, verbosity, useFlex = false, promptCacheMode, localTimeContext, dynamicContext }, env = process.env) {
   const config = getModelConfig(env);
   const body = {
     model: config.model,
-    input: messages.map(message => ({
-      role: message.role,
-      content: message.content,
-    })),
+    ...buildPromptCacheRequest(messages, config.supportsPromptCacheControl ? promptCacheMode : 'automatic', localTimeContext, dynamicContext),
     max_output_tokens: config.maxOutputTokens,
     prompt_cache_key: config.promptCacheKey,
     store: false,
