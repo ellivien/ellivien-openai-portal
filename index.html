@@ -901,7 +901,8 @@ html[data-reading-font="opendyslexic"] select {
 }
 
 .reasoning-effort-control,
-.verbosity-control {
+.verbosity-control,
+.prompt-cache-control {
   width: 100%;
   min-height: 44px;
   padding: 9px 10px;
@@ -1072,13 +1073,21 @@ html[data-reading-font="opendyslexic"] select {
         GPT-5.6 Sol · Slower replies may time out or be unavailable. Leave off for Standard.
       </p>
     </div>
-    <div class="prompt-cache-setting">
+    <div class="prompt-cache-setting" id="prompt-cache-setting">
       <p style="font-size:13px;color:var(--text-main);font-weight:600;margin-bottom:8px;line-height:1.5;">
-        Prompt caching check
+        Prompt caching
       </p>
-      <p style="font-size:12px;color:var(--text-dim);line-height:1.45;">
-        Aim for at least <strong style="color:var(--text-main);">1,024 tokens of stable companion prompt</strong> for a cache-eligible reusable prefix. Keep its beginning unchanged. Check it with the
-        <a class="prompt-cache-link" href="https://platform.openai.com/tokenizer" target="_blank" rel="noopener noreferrer">OpenAI Tokenizer</a>.
+      <select class="prompt-cache-control" id="prompt-cache-select">
+        <option value="automatic">Automatic — OpenAI decides</option>
+        <option value="30m">30 minutes — short sessions</option>
+        <option value="12h" selected>12 hours — best for regular companion use</option>
+        <option value="split">Split — identity 12h, conversation 30m</option>
+      </select>
+      <p id="prompt-cache-help" style="font-size:12px;color:var(--text-dim);line-height:1.45;margin-top:8px;">
+        Best for regular companion use.
+      </p>
+      <p style="font-size:12px;color:var(--text-dim);line-height:1.45;margin-top:8px;">
+        Not sure? Leave this on 12 hours.
       </p>
     </div>
 
@@ -1305,6 +1314,9 @@ const ALLOWED_REASONING_EFFORTS = ['none', 'low', 'medium', 'high', 'xhigh', 'ma
 const DEFAULT_VERBOSITY = 'high';
 const VERBOSITY_STORAGE_KEY = 'gpt56SolTextVerbosity';
 const ALLOWED_VERBOSITY_LEVELS = ['low', 'medium', 'high'];
+const DEFAULT_PROMPT_CACHE_MODE = '12h';
+const PROMPT_CACHE_MODE_STORAGE_KEY = 'gpt56PromptCacheMode';
+const ALLOWED_PROMPT_CACHE_MODES = ['automatic', '30m', '12h', 'split'];
 
 /* ═══════════════════════════════════════════════════════════════
    MOBILE VIEWPORT FIXES
@@ -1407,6 +1419,35 @@ if (verbositySelect) {
       : DEFAULT_VERBOSITY;
     verbositySelect.value = value;
     localStorage.setItem(VERBOSITY_STORAGE_KEY, value);
+  });
+}
+
+function getPromptCacheMode() {
+  const savedValue = localStorage.getItem(PROMPT_CACHE_MODE_STORAGE_KEY);
+  return ALLOWED_PROMPT_CACHE_MODES.includes(savedValue) ? savedValue : DEFAULT_PROMPT_CACHE_MODE;
+}
+
+const promptCacheSelect = document.getElementById('prompt-cache-select');
+const promptCacheHelp = document.getElementById('prompt-cache-help');
+const promptCacheHelpText = {
+  automatic: 'OpenAI decides.',
+  '30m': 'Short sessions.',
+  '12h': 'Best for regular companion use.',
+  split: 'Identity 12h, conversation 30m.'
+};
+if (promptCacheSelect) {
+  promptCacheSelect.value = getPromptCacheMode();
+  const updatePromptCacheHelp = () => {
+    promptCacheHelp.textContent = promptCacheHelpText[promptCacheSelect.value] || promptCacheHelpText[DEFAULT_PROMPT_CACHE_MODE];
+  };
+  updatePromptCacheHelp();
+  promptCacheSelect.addEventListener('change', () => {
+    const value = ALLOWED_PROMPT_CACHE_MODES.includes(promptCacheSelect.value)
+      ? promptCacheSelect.value
+      : DEFAULT_PROMPT_CACHE_MODE;
+    promptCacheSelect.value = value;
+    localStorage.setItem(PROMPT_CACHE_MODE_STORAGE_KEY, value);
+    updatePromptCacheHelp();
   });
 }
 
@@ -2613,10 +2654,15 @@ async function loadFlexSetting() {
   flexVerified = false;
   try {
     const response = await portalPost({ capabilitiesOnly: true });
-    if (response.ok && (await response.json()).supportsFlex === true) {
-      flexVerified = true;
-      document.getElementById('flex-setting').hidden = false;
-      return;
+    if (response.ok) {
+      const capabilities = await response.json();
+      document.getElementById('prompt-cache-setting').hidden =
+        capabilities.supportsPromptCacheControl === false;
+      if (capabilities.supportsFlex === true) {
+        flexVerified = true;
+        document.getElementById('flex-setting').hidden = false;
+        return;
+      }
     }
   } catch {
     // A failed capability check must never turn a saved Flex choice into Standard.
@@ -2720,14 +2766,16 @@ async function sendMessage() {
   const contextWindowSize = getContextWindowSize();
   const liveMessages = contextWindowSize === 0 ? thread.messages : thread.messages.slice(-contextWindowSize);
   const apiMessages = [
-    { role: 'system', content: `${systemPrompt}\n\n${getLocalTimeContext()}` },
+    { role: 'system', content: systemPrompt },
     ...liveMessages
   ];
 
     const data = await requestReply({
       messages: apiMessages,
       reasoningEffort: getReasoningEffort(),
-      verbosity: getTextVerbosity()
+      verbosity: getTextVerbosity(),
+      promptCacheMode: getPromptCacheMode(),
+      localTimeContext: getLocalTimeContext()
     }, useFlexForMessage);
     const assistantMessage = data.message || data.choices?.[0]?.message?.content;
     if (!assistantMessage) throw new Error('API returned no assistant message');
